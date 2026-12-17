@@ -10,6 +10,7 @@ class Settings(BaseSettings):
     s3_secret_key: str = ""
     ollama_url: str = ""
     asr_worker_url: str = ""
+    asr_timeout_seconds: int = 3600   # longest wait for one recording on the Mac
 
 
 settings = Settings()
