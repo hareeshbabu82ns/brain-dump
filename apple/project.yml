@@ -1,0 +1,27 @@
+# XcodeGen spec. On the Mac: `brew install xcodegen && xcodegen generate`
+name: BrainDump
+options:
+  bundleIdPrefix: local.braindump   # change to something unique to you
+  deploymentTarget:
+    iOS: "18.0"
+    macOS: "15.0"
+settings:
+  base:
+    DEVELOPMENT_TEAM: ""            # your Personal Team id (Xcode > Settings > Accounts)
+    CODE_SIGN_STYLE: Automatic
+    SWIFT_VERSION: "6.0"
+targets:
+  BrainDump:
+    type: application
+    supportedDestinations: [iOS, macOS]
+    sources: [BrainDump/Sources]
+    info:
+      path: BrainDump/Info.plist
+      properties:
+        CFBundleDisplayName: Brain dump
+        NSMicrophoneUsageDescription: Record voice dumps.
+        NSSpeechRecognitionUsageDescription: Show a quick English preview while you record.
+        NSFaceIDUsageDescription: Unlock secured spaces.
+        UILaunchScreen: {}
+    # Free Apple account: no App Groups, push, iCloud or share extension.
+    # The Dump-this App Intent plus a Shortcut covers sharing from other apps.
