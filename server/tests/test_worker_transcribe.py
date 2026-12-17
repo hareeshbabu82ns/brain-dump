@@ -1,5 +1,6 @@
 import base64
 import contextlib
+import datetime
 import os
 from types import SimpleNamespace
 
@@ -66,11 +67,37 @@ def test_retryable_error_raises_and_keeps_processing(monkeypatch):
 
 
 def test_last_attempt_marks_failed(monkeypatch):
-    conn, _, run = setup(monkeypatch, attempts=worker.TRANSCRIBE_RETRIES - 1,
+    conn, _, run = setup(monkeypatch, attempts=worker.TRANSCRIBE_RETRIES,
                          error=asr_client.AsrError("mac asleep", retryable=True))
     with pytest.raises(asr_client.AsrError):
         run()
     assert states(conn) == ["processing", "failed"]
+
+
+def test_second_to_last_attempt_keeps_processing(monkeypatch):
+    conn, _, run = setup(monkeypatch, attempts=worker.TRANSCRIBE_RETRIES - 1,
+                         error=asr_client.AsrError("mac asleep", retryable=True))
+    with pytest.raises(asr_client.AsrError):
+        run()
+    assert states(conn) == ["processing"]
+
+
+def test_last_attempt_matches_procrastinate():
+    """_is_last_attempt must agree with when Procrastinate's own strategy stops retrying."""
+    for attempts in range(worker.TRANSCRIBE_RETRIES + 2):
+        job = SimpleNamespace(attempts=attempts)
+        gives_up = worker.TRANSCRIBE_RETRY.get_retry_decision(exception=RuntimeError(), job=job) is None
+        assert worker._is_last_attempt(SimpleNamespace(job=job)) == gives_up, attempts
+
+
+def test_retry_waits_match_docs():
+    """deploy/mac-studio-worker.md promises retries after 1, 11, 21, 31 and 41 minutes."""
+    minutes = []
+    for attempts in range(worker.TRANSCRIBE_RETRIES):
+        before = datetime.datetime.now(tz=datetime.UTC)
+        decision = worker.TRANSCRIBE_RETRY.get_retry_decision(exception=RuntimeError(), job=SimpleNamespace(attempts=attempts))
+        minutes.append(round((decision.retry_at - before).total_seconds() / 60))
+    assert minutes == [1, 11, 21, 31, 41]
 
 
 def test_bad_audio_fails_without_retry(monkeypatch):

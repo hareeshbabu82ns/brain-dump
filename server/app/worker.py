@@ -51,8 +51,7 @@ def transcribe(context, item_id: str) -> None:
                                        language=item["language"], timeout_s=settings.asr_timeout_seconds)
     except Exception as e:
         retryable = getattr(e, "retryable", True)
-        attempts = getattr(getattr(context, "job", None), "attempts", 0) or 0
-        if not retryable or attempts + 1 >= TRANSCRIBE_RETRIES:
+        if not retryable or _is_last_attempt(context):
             with _conn() as conn:
                 _set_state(conn, item_id, "failed")
         if not retryable:
@@ -70,6 +69,16 @@ def transcribe(context, item_id: str) -> None:
                 WHERE id = %s""",
             (text, result.language, item_id))
     log.info("transcribe: item %s done (%s, %s, %.1f s audio)", item_id, result.model, result.route, result.duration)
+
+
+def _is_last_attempt(context) -> bool:
+    """True on the try after which Procrastinate gives up.
+
+    job.attempts counts earlier failed tries (0 on the first run), and RetryStrategy stops
+    retrying once it reaches max_attempts: 5 retries means 6 tries, the last with attempts == 5.
+    """
+    attempts = getattr(getattr(context, "job", None), "attempts", 0) or 0
+    return attempts >= TRANSCRIBE_RETRIES
 
 
 def _conn():

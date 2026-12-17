@@ -38,5 +38,5 @@ Checked on the Mac Studio (December 2026) with English, Telugu, Telugu-with-Engl
 ## Notes
 
 - indic-speak has no authentication. Keep it on the LAN or tailnet and do not expose port 8000.
-- Speech jobs go on the `speech` queue. The compose `worker` service takes all queues, so it calls the Mac over the network. To run speech jobs on the Mac itself instead, run `procrastinate --app=app.worker.queue worker --queues=speech` there with `ASR_WORKER_URL=http://localhost:8000`, and drop `speech` from the server worker. Then jobs simply wait in Postgres while the Mac sleeps.
+- Speech jobs go on the `speech` queue. The compose `worker` service takes all queues, so it calls the Mac over the network. To run speech jobs on the Mac itself instead, run `PYTHONPATH=. procrastinate --app=app.worker.queue worker --queues=speech` there from `server/` with `ASR_WORKER_URL=http://localhost:8000`, and drop `speech` from the server worker. Then jobs simply wait in Postgres while the Mac sleeps.
 - indic-speak returns timed segments (`segments`), but they are not stored yet because there is no column for them.
