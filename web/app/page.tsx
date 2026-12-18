@@ -206,8 +206,8 @@ export default function Home() {
       </div>
       {!recordable && (
         <p style={{ fontSize: "0.85em", color: "#666" }}>
-          Recording needs HTTPS or localhost. Over plain HTTP, record with your phone&apos;s voice
-          memo app and choose the file.
+          Recording needs HTTPS: open this page&apos;s https:// address (see the README), or record
+          with your phone&apos;s voice memo app and choose the file.
         </p>
       )}
 

@@ -10,4 +10,8 @@ WORKDIR /web
 COPY --from=build /web/.next/standalone ./
 COPY --from=build /web/.next/static ./.next/static
 COPY --from=build /web/public ./public
-CMD ["node", "server.js"]
+COPY start.mjs ./
+# Listen on every interface (Docker sets HOSTNAME to the container id), so start.mjs's HTTPS
+# front can reach Next.js on 127.0.0.1.
+ENV HOSTNAME=0.0.0.0
+CMD ["node", "start.mjs"]
