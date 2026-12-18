@@ -1,12 +1,15 @@
 "use client";
 import {
-  Bell, Bot, Check, Download, KeyRound, Loader2, Lock, Monitor, Moon, Palette, Plus, RefreshCw, SlidersHorizontal, Sun, Trash2, X,
+  Bell, Bot, Check, Download, KeyRound, Loader2, Lock, LogOut, Monitor, Moon, Palette, Plus, RefreshCw, ShieldCheck, SlidersHorizontal,
+  Smartphone, Sun, Trash2, X,
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { api, DefaultModels, ModelPick, Overview, Provider, ProviderKind, Space, UsableModel } from "../lib/api";
+import { api, auth, AuthStatus, DefaultModels, DeviceSession, ModelPick, Overview, Provider, ProviderKind, Space, UsableModel } from "../lib/api";
+import { announceAuthChanged, forgetPin } from "../lib/session";
+import { PinSetup, RecoveryCodes } from "./AuthGate";
 import { COLORS, colorOf, ModelSelect, useStored, useToast } from "./ui";
 
-type Tab = "spaces" | "providers" | "models" | "app";
+export type Tab = "spaces" | "providers" | "models" | "security" | "app";
 
 const KINDS: { id: ProviderKind; label: string; url: string; key: boolean; hint: string }[] = [
   { id: "openai", label: "OpenAI-compatible", url: "https://api.openai.com/v1", key: true,
@@ -44,6 +47,7 @@ export function Settings({
     { id: "spaces", label: "Spaces", icon: Palette },
     { id: "providers", label: "AI providers", icon: Bot },
     { id: "models", label: "Default models", icon: SlidersHorizontal },
+    { id: "security", label: "Security", icon: ShieldCheck },
     { id: "app", label: "App", icon: Monitor },
   ];
   return (
@@ -67,6 +71,7 @@ export function Settings({
             {tab === "spaces" && <SpacesTab spaces={spaces} overview={overview} onChanged={onSpacesChanged} />}
             {tab === "providers" && <ProvidersTab onChanged={onModelsChanged} />}
             {tab === "models" && <DefaultsTab onChanged={onModelsChanged} goProviders={() => setTab("providers")} />}
+            {tab === "security" && <SecurityTab />}
             {tab === "app" && <AppTab installPrompt={installPrompt} />}
           </div>
         </div>
@@ -385,6 +390,127 @@ function DefaultsTab({ onChanged, goProviders }: { onChanged: () => void; goProv
           )}
         </div>
       ))}
+    </>
+  );
+}
+
+// ---------- security ----------
+
+function SecurityTab() {
+  const toast = useToast();
+  const [status, setStatus] = useState<AuthStatus | null>(null);
+  const [devices, setDevices] = useState<DeviceSession[] | null>(null);
+  const [settingPin, setSettingPin] = useState(false);
+  const [pw, setPw] = useState({ current: "", new: "", again: "" });
+  const [code, setCode] = useState("");
+  const [codes, setCodes] = useState<string[] | null>(null);
+
+  const load = () => {
+    auth.status().then(setStatus).catch(() => {});
+    auth.sessions().then(setDevices).catch(() => {});
+    announceAuthChanged();
+  };
+  useEffect(load, []);
+
+  async function run<T>(p: Promise<T>, ok?: string) {
+    try {
+      const r = await p;
+      if (ok) toast({ text: ok });
+      load();
+      return r;
+    } catch (e) {
+      toast({ text: e instanceof Error ? e.message : String(e), error: true });
+      return null;
+    }
+  }
+
+  return (
+    <>
+      <div className="panel">
+        <h3><Smartphone size={15} /> This device {status?.device && <span className="badge">{status.device}</span>}</h3>
+        {status?.has_pin ? (
+          <>
+            <p className="small muted" style={{ margin: 0 }}>A PIN unlocks this device after it locks.</p>
+            <div className="row">
+              <button className="btn" onClick={() => void auth.lock().then(() => window.dispatchEvent(new CustomEvent("bd-auth", { detail: "locked" })))}>
+                <Lock size={14} /> Lock now
+              </button>
+              <button className="btn" onClick={() => setSettingPin(true)}>Change PIN</button>
+              <button className="btn ghost danger" onClick={() => confirm("Remove the PIN from this device? It will stay unlocked until it signs out.")
+                && void run(auth.removePin(), "PIN removed").then(() => forgetPin())}>Remove PIN</button>
+            </div>
+          </>
+        ) : (
+          <>
+            <p className="small muted" style={{ margin: 0 }}>Set a PIN and this device locks itself when you leave it, and opens with the PIN.</p>
+            <div><button className="btn primary" onClick={() => setSettingPin(true)}>Set a PIN</button></div>
+          </>
+        )}
+        <label className="field" style={{ maxWidth: 260 }}>
+          Lock after
+          <select className="select" value={status?.lock_after_minutes ?? 5}
+            onChange={(e) => void run(auth.settings({ lock_after_minutes: Number(e.target.value) }), "Saved")}>
+            {[1, 2, 5, 10, 15, 30, 60, 240].map((m) => <option key={m} value={m}>{m < 60 ? `${m} minute${m > 1 ? "s" : ""}` : `${m / 60} hour${m > 60 ? "s" : ""}`} without use</option>)}
+          </select>
+        </label>
+      </div>
+
+      <div className="panel">
+        <h3>Signed-in devices</h3>
+        {devices === null && <div className="skeleton" style={{ height: 40 }} />}
+        {devices?.map((d) => (
+          <div key={d.id} className="row" style={{ padding: "2px 0" }}>
+            <Smartphone size={15} className="muted" />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div className="small" style={{ fontWeight: 550 }}>{d.device} {d.current && <span className="badge text">this device</span>} {d.has_pin && <Lock size={11} />}</div>
+              <div className="small muted">Last used {new Date(d.last_seen).toLocaleString()} · {d.ip}</div>
+            </div>
+            {d.current ? (
+              <button className="btn sm" onClick={() => void auth.logout().then(() => (forgetPin(), location.reload()))}><LogOut size={13} /> Sign out</button>
+            ) : (
+              <button className="btn sm danger" onClick={() => void run(auth.revoke(d.id), "Signed out")}>Sign out</button>
+            )}
+          </div>
+        ))}
+      </div>
+
+      <div className="panel">
+        <h3><KeyRound size={15} /> Password</h3>
+        <p className="small muted" style={{ margin: 0 }}>Changing it signs out every other device.</p>
+        <input className="input" type="password" placeholder="Current password" autoComplete="current-password" value={pw.current}
+          onChange={(e) => setPw({ ...pw, current: e.target.value })} />
+        <div className="row">
+          <input className="input" style={{ flex: 1, minWidth: 160 }} type="password" placeholder="New password (10+ characters)" autoComplete="new-password"
+            value={pw.new} onChange={(e) => setPw({ ...pw, new: e.target.value })} />
+          <input className="input" style={{ flex: 1, minWidth: 160 }} type="password" placeholder="New password again" autoComplete="new-password"
+            value={pw.again} onChange={(e) => setPw({ ...pw, again: e.target.value })} />
+        </div>
+        <div>
+          <button className="btn" disabled={!pw.current || pw.new.length < 10 || pw.new !== pw.again}
+            onClick={() => void run(auth.changePassword({ current: pw.current, new: pw.new }), "Password changed").then((r) => r && setPw({ current: "", new: "", again: "" }))}>
+            Change password
+          </button>
+        </div>
+      </div>
+
+      <div className="panel">
+        <h3><ShieldCheck size={15} /> Recovery codes</h3>
+        {codes ? (
+          <RecoveryCodes codes={codes} />
+        ) : (
+          <>
+            <p className="small muted" style={{ margin: 0 }}>Make a new set (the old ones stop working). Enter a code from your authenticator app to confirm.</p>
+            <div className="row">
+              <input className="input" style={{ width: 140 }} inputMode="numeric" placeholder="123456" value={code}
+                onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} maxLength={6} />
+              <button className="btn" disabled={code.length !== 6}
+                onClick={() => void run(auth.recoveryCodes(code)).then((r) => (r && setCodes(r.recovery_codes), setCode("")))}>New recovery codes</button>
+            </div>
+          </>
+        )}
+      </div>
+
+      {settingPin && <PinSetup onDone={() => (setSettingPin(false), load(), toast({ text: "PIN set" }))} onSkip={() => setSettingPin(false)} />}
     </>
   );
 }

@@ -292,6 +292,45 @@ audio { width: 100%; height: 36px; margin-top: 8px; }
 
 .visually-hidden { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; pointer-events: none; }
 
+
+/* ---------- sign in, setup, lock ---------- */
+.auth-page { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; padding: 24px 16px calc(env(safe-area-inset-bottom) + 24px);
+  background: radial-gradient(1200px 600px at 50% -10%, var(--accent-soft), transparent 60%), var(--bg); overflow-y: auto; }
+.auth-page.overlay { background: transparent; z-index: 71; }
+.auth-card { width: min(400px, 100%); background: var(--bg-elev); border: 1px solid var(--border); border-radius: 22px; box-shadow: var(--shadow-lg);
+  padding: 28px 24px 22px; display: grid; gap: 14px; animation: pop2 0.3s var(--ease); }
+.auth-card.wide { width: min(480px, 100%); }
+.auth-head { display: grid; justify-items: center; gap: 10px; text-align: center; margin-bottom: 4px; }
+.auth-head h1 { margin: 0; font-size: 21px; letter-spacing: -0.02em; }
+.auth-head p { margin: 0; }
+.brand-mark.big { width: 52px; height: 52px; border-radius: 16px; }
+.auth-form { display: grid; gap: 12px; }
+.auth-form .btn { height: 40px; }
+.auth-card .input { height: 40px; font-size: 15px; }
+.code-input { text-align: center; font-size: 24px !important; letter-spacing: 0.3em; font-variant-numeric: tabular-nums; height: 52px !important; font-family: var(--mono); }
+.qr { display: block; width: 200px; margin: 0 auto; background: #fff; padding: 8px; border-radius: 14px; }
+.qr svg { display: block; width: 100%; height: auto; }
+.secret { display: block; margin-top: 6px; font-family: var(--mono); font-size: 14px; letter-spacing: 0.06em; word-break: break-all; color: var(--fg); }
+.recovery { display: grid; gap: 10px; justify-items: start; }
+.recovery-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px 18px; width: 100%; padding: 14px 16px; border-radius: 12px;
+  background: var(--bg-sunken); font-family: var(--mono); font-size: 15px; }
+.lock-card { width: min(340px, 100%); justify-items: center; }
+.pinpad { display: grid; justify-items: center; gap: 10px; width: 100%; }
+.pin-dots { display: flex; gap: 14px; height: 18px; align-items: center; }
+.pin-dots span { width: 13px; height: 13px; border-radius: 50%; border: 1.8px solid var(--fg-3); transition: background 0.12s, transform 0.12s; }
+.pin-dots span.on { background: var(--fg); border-color: var(--fg); transform: scale(1.08); }
+.pin-dots.shake { animation: shake 0.35s; }
+@keyframes shake { 20%, 60% { transform: translateX(-8px); } 40%, 80% { transform: translateX(8px); } }
+.pin-error { min-height: 20px; font-size: 13px; color: var(--danger); display: grid; place-items: center; }
+.pin-keys { display: grid; grid-template-columns: repeat(3, 72px); gap: 12px 22px; }
+.pin-keys button, .pin-keys span { width: 72px; height: 72px; border-radius: 50%; }
+.pin-keys button { border: 0; background: var(--bg-sunken); font-size: 26px; font-weight: 450; display: grid; place-items: center;
+  transition: background 0.12s, transform 0.08s; font-variant-numeric: tabular-nums; }
+.pin-keys button:active:not(:disabled) { background: var(--bg-active); transform: scale(0.94); }
+.pin-keys button.del, .pin-keys button.ok { background: transparent; font-size: 15px; font-weight: 600; color: var(--fg-2); }
+.pin-keys button.ok { color: var(--accent); }
+.pin-keys button:disabled { opacity: 0.5; }
+
 /* ---------- mobile ---------- */
 .mobile-only { display: none; }
 @media (max-width: 860px) {

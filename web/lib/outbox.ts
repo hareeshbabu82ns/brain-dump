@@ -1,6 +1,7 @@
 // Offline outbox: dumps are saved in IndexedDB first, then sent when the server is reachable.
 // Each entry keeps its client id, so a resend never makes a duplicate on the server.
 import { openDB } from "idb";
+import { activityHeaders, announceAuth, authCodeOf } from "./session";
 
 // Audio is kept as an ArrayBuffer, not a Blob: older Safari cannot store Blobs in IndexedDB.
 export type Audio = { data: ArrayBuffer; type: string; name: string };
@@ -108,12 +109,12 @@ function send(entry: Dump): Promise<Response> {
     if (entry.body) form.append("body", entry.body);
     if (entry.model) form.append("model", entry.model);
     form.append("file", new Blob([entry.audio.data], { type: entry.audio.type }), entry.audio.name);
-    return fetch("/api/items/upload", { method: "POST", body: form });
+    return fetch("/api/items/upload", { method: "POST", body: form, headers: activityHeaders() });
   }
   const { audio: _a, error: _e, language: _l, transcript: _t, model: _m, created: _c, ...item } = entry;
   return fetch("/api/items", {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...activityHeaders() },
     body: JSON.stringify(item),
   });
 }
@@ -132,6 +133,11 @@ export function flush(): Promise<void> {
           res = await send(entry);
         } catch {
           return; // offline
+        }
+        const authCode = await authCodeOf(res);
+        if (authCode) {
+          announceAuth(authCode); // signed out or locked: keep everything for after sign-in
+          return;
         }
         if (res.ok) {
           await store.delete("outbox", entry.client_id);

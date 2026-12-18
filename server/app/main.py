@@ -8,9 +8,10 @@ from typing import Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from fastapi.concurrency import run_in_threadpool
 from fastapi import FastAPI, File, Form, Header, HTTPException, Query, Request, Response, UploadFile, WebSocket
 
-from . import ai, crypto, live, repeat, storage, worker
+from . import ai, auth, crypto, live, repeat, storage, worker
 from .config import settings
 from .db import migrate, pool
 from .schemas import ItemIn, ItemPatch, SpaceIn, SpacePatch, View
@@ -22,12 +23,30 @@ async def lifespan(_: FastAPI):
     migrate()
     with pool.connection() as conn, conn.transaction():
         ai.seed_from_env(conn)
+        auth.announce_setup(conn)
     yield
     pool.close()
 
 
 app = FastAPI(title="Brain dump", lifespan=lifespan, root_path=settings.root_path)
 app.include_router(ai.router)
+app.include_router(auth.router)
+
+
+@app.middleware("http")
+async def require_sign_in(request: Request, call_next):
+    """Every route needs a signed-in, unlocked device except the few in auth.PUBLIC."""
+    path = request.scope.get("path", "")
+    root = request.scope.get("root_path", "")
+    if root and path.startswith(root):
+        path = path[len(root):] or "/"
+    if path in auth.PUBLIC:
+        return await call_next(request)
+    result = await run_in_threadpool(auth.authenticate, request)
+    if not isinstance(result, dict):
+        return result
+    request.state.session = result
+    return await call_next(request)
 
 # Every column a client sees (not the search vector or the embedding).
 ITEM_FIELDS = ("id", "space_id", "kind", "title", "body", "source_url", "file_key", "file_name", "file_type",
@@ -445,6 +464,11 @@ async def live_transcription(ws: WebSocket, language: str | None = None, sample_
     """Live speech to text, relayed to indic-speak (see app/live.py). The web app reaches it
     at /api/live. `model` is a model reference ("<provider id>:<model>") of an indic-speak
     provider; left out, the default live model from Settings, else ASR_WORKER_URL."""
+    if not _ws_signed_in(ws):
+        await ws.accept()
+        await ws.send_json({"type": "error", "code": "unauthorized", "message": "Sign in (or unlock) to use live text."})
+        await ws.close(code=1008)
+        return
     try:
         base, model_id = _live_target(model)
         url = live.upstream_url(base, language, sample_rate, model_id)
@@ -454,6 +478,12 @@ async def live_transcription(ws: WebSocket, language: str | None = None, sample_
         await ws.close(code=1008)
         return
     await live.relay(ws, url)
+
+
+def _ws_signed_in(ws: WebSocket) -> bool:
+    auth_header = ws.headers.get("authorization", "")
+    token = auth_header[7:].strip() if auth_header.lower().startswith("bearer ") else ws.cookies.get(auth.COOKIE)
+    return auth.authenticate_ws(token) is not None
 
 
 def _live_target(model: str | None) -> tuple[str, str]:

@@ -1,16 +1,16 @@
 "use client";
 import {
-  AlertTriangle, Archive, Brain, CalendarClock, CalendarDays, CheckCircle2, CloudOff, Flag, Hash, Inbox, Layers, Lock, Menu, Plus,
+  AlertTriangle, Archive, Brain, CalendarClock, CalendarDays, CheckCircle2, CloudOff, Flag, Hash, Inbox, Layers, Lock, LogOut, Menu, Plus,
   Search, Settings as SettingsIcon, Sparkles, Trash2, UploadCloud,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, DefaultModels, Item, Overview, Space, UsableModel, View } from "../lib/api";
+import { api, auth, DefaultModels, Item, Overview, Space, UsableModel, View } from "../lib/api";
 import { friendly, startOfDay } from "../lib/dates";
 import { cacheGet, cachePut, discard, Dump, flush, onOutboxChange, pending } from "../lib/outbox";
 import { Composer } from "./Composer";
 import { ItemCard } from "./ItemCard";
 import { ItemDetail } from "./ItemDetail";
-import { Settings } from "./Settings";
+import { Settings, Tab } from "./Settings";
 import { colorOf, ToastProvider, useToast } from "./ui";
 
 type Where = { view: View; space?: string; tag?: string };
@@ -52,7 +52,7 @@ function Shell() {
   const [stale, setStale] = useState(false); // showing cached items because the server is unreachable
   const [outbox, setOutbox] = useState<Dump[]>([]);
   const [selected, setSelected] = useState<Item | null>(null);
-  const [settings, setSettings] = useState<null | "spaces" | "providers" | "models" | "app">(null);
+  const [settings, setSettings] = useState<null | Tab>(null);
   const [navOpen, setNavOpen] = useState(false);
   const [online, setOnline] = useState(true);
   const [install, setInstall] = useState<{ prompt: () => Promise<void> } | null>(null);
@@ -311,6 +311,10 @@ function Shell() {
         <div className="sidebar-foot">
           {!online && <div className="banner warn small"><CloudOff size={14} /> Offline. Dumps are kept here and sent later.</div>}
           <button className="nav-item" onClick={() => setSettings("spaces")}><SettingsIcon size={16} /> Settings</button>
+          <button className="nav-item" onClick={() => void auth.lock().then(() => window.dispatchEvent(new CustomEvent("bd-auth", { detail: "locked" })))
+            .catch(() => setSettings("security"))} title="Lock this device (needs a PIN)">
+            <Lock size={16} /> Lock
+          </button>
           <button className="nav-item" onClick={() => setSettings(models.length ? "models" : "providers")}>
             <Sparkles size={16} /> AI models <span className="count">{models.length || ""}</span>
           </button>

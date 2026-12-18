@@ -57,7 +57,17 @@ Settings > AI providers holds any number of providers, each with the models you 
 
 On first start the server turns `ASR_WORKER_URL` and `OLLAMA_URL` into an indic-speak and an Ollama provider, so an existing setup keeps working; after that, Settings is the place to change them.
 
-> **No sign-in yet.** Anyone who can reach the site can read and add dumps and use your AI providers (keys stay hidden, but calls run on your account). Keep it on your LAN or behind Tailscale, a Cloudflare Access policy or Coolify's basic auth until accounts arrive.
+
+### Sign-in, two-step codes and PIN unlock
+
+Brain dump has one account, yours, and every API route except `/api/health` needs it.
+
+- **Create it once.** While no account exists, the API prints a setup code in its log (in Coolify: the `api` service's logs, the line "Brain dump setup code"). Open the app, enter that code with a username and a password (10+ characters), scan the QR code with an authenticator app (Google or Microsoft Authenticator, 1Password, Bitwarden, Authy), enter the first code it shows, and save the 10 recovery codes. A new code is printed on each restart until the account exists, and after 10 wrong tries.
+- **Sign in** with the password, then the 6-digit code (or a recovery code, each usable once). Five wrong tries in a row block sign-in for 15 minutes. A device stays signed in for 30 days from its last use.
+- **PIN unlock.** After signing in on a phone or tablet the app offers a 4–8 digit PIN for that device (any device can set one in Settings > Security). The device then locks after 5 minutes without use (on screen or in the background; change it in Settings > Security) or with Lock in the sidebar, and the PIN opens it. The server enforces the lock: a locked device gets no data. Five wrong PINs sign the device out. Offline, the PIN is checked on the device so you can still dump things; they sync after the server unlock.
+- **Settings > Security**: lock now, change or remove the PIN, the lock time, every signed-in device (sign any of them out), the password (changing it signs out every other device), and new recovery codes.
+
+Sessions are a random token in an HttpOnly, SameSite=Lax cookie (Secure over HTTPS); native apps can send it as `Authorization: Bearer`. The database keeps only token hashes; passwords and PINs are scrypt hashes, and the authenticator secret is encrypted with `MASTER_KEY`.
 
 ### HTTPS on your LAN, so phones can record
 
