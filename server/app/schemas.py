@@ -31,3 +31,10 @@ class ItemIn(BaseModel):
     due_at: datetime | None = None
     rrule: str | None = None
     repeat_from: Literal["schedule", "completion"] | None = None
+
+
+class ItemPatch(BaseModel):
+    """Fields a user can edit after the fact. Leave a field out to keep it."""
+    title: str | None = None
+    body: str | None = None
+    transcript: str | None = None

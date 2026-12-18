@@ -34,7 +34,7 @@ def transcribe(context, item_id: str) -> None:
     """
     with _conn() as conn:
         item = conn.execute(
-            """SELECT i.id::text AS id, i.kind, i.file_key, i.language, i.deleted_at,
+            """SELECT i.id::text AS id, i.kind, i.file_key, i.language, i.deleted_at, i.processing_state,
                       s.id::text AS space_id, s.kind AS space_kind, s.wrapped_key
                  FROM items i JOIN spaces s ON s.id = i.space_id WHERE i.id = %s""",
             (item_id,)).fetchone()
@@ -42,6 +42,9 @@ def transcribe(context, item_id: str) -> None:
             return
         if item["kind"] != "voice" or not item["file_key"]:
             log.warning("transcribe: item %s is not a voice item with audio; skipping", item_id)
+            return
+        if item.get("processing_state") == "ready":   # the user already set the text (PATCH /items)
+            log.info("transcribe: item %s already has its transcript; skipping", item_id)
             return
         _set_state(conn, item_id, "processing")
 
@@ -71,7 +74,7 @@ def transcribe(context, item_id: str) -> None:
     with _conn() as conn:
         conn.execute(
             """UPDATE items SET transcript = %s, language = %s, processing_state = 'ready', updated_at = now()
-                WHERE id = %s""",
+                WHERE id = %s AND processing_state <> 'ready'""",
             (text, result.language, item_id))
     log.info("transcribe: item %s done (%s, %s, %.1f s audio)", item_id, result.model, result.route, result.duration)
 
@@ -94,7 +97,9 @@ def _conn():
 
 
 def _set_state(conn, item_id: str, state: str) -> None:
-    conn.execute("UPDATE items SET processing_state = %s, updated_at = now() WHERE id = %s", (state, item_id))
+    # Never take a ready item back: the user may have set its transcript meanwhile.
+    conn.execute("UPDATE items SET processing_state = %s, updated_at = now() WHERE id = %s AND processing_state <> 'ready'",
+                 (state, item_id))
 
 
 @queue.task(name="archive_link", queue="web", retry=3)
