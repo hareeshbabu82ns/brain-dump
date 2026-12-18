@@ -30,6 +30,35 @@ To try voice capture from a phone or tablet, open `http://<this machine>:3000` o
 
 Every voice or text item under **Recent** has an **Edit** button to correct its transcript or text (`PATCH /items/{id}`; in a secured space the text is encrypted, and the box starts empty because the app can't read it yet). A transcript edited before its transcription job ran is kept: the worker skips items that are already ready.
 
+### The web app
+
+An installable app (PWA) for phone, tablet and desktop. Install it from the browser (iPhone and iPad: Share > Add to Home Screen); it then opens in its own window, keeps working offline, and on Android takes links and text shared from other apps.
+
+- **Capture:** type or paste anything (a lone URL becomes a link with a preview card), add `#tags` inline, paste or drop photos and files, attach a reminder, Record, or Live (text while you speak). Everything goes into the offline outbox first and syncs when the server is reachable.
+- **Views:** Inbox, Today, Upcoming, Overdue, Flagged, Everything, Done, Archive and Trash, plus one per space and per tag; search covers text, transcripts, links, file names and tags (secured spaces are left out).
+- **Items:** open one to edit its title and text, set a status, flag and priority, a reminder (quick picks or a date and time), a due date with or without a time, a repeat (daily, weekdays, weekly, monthly, yearly or any RRULE, counted on schedule or after done), tags, or move it to another space. Marking a repeating to-do done moves it to its next date and records the completion.
+- **Reminders** show as notifications on the device while the app is open or installed (turn them on in Settings > App). Secured spaces show only "Reminder".
+- **Keys:** `N` new dump, `⌘↵` dump it, `/` search, `G` then `I`/`T`/`U`/`O`/`F`/`A`/`D` to switch views.
+
+### AI providers and models
+
+Settings > AI providers holds any number of providers, each with the models you pick from it:
+
+| Kind | Address | Used for |
+|---|---|---|
+| OpenAI-compatible | `https://api.openai.com/v1`, Groq, OpenRouter, LM Studio, vLLM | text models (AI fix) and speech models (`whisper-1`, `whisper-large-v3`, ...) |
+| Ollama | `http://hstudio25.local:11434` | text models |
+| Anthropic | `https://api.anthropic.com` | text models |
+| indic-speak | `http://hstudio25.local:8100` | speech models for recordings and live text |
+
+"Load available models" asks the provider what it has; tick the ones to offer, or type a model id. API keys are encrypted with `MASTER_KEY` and never sent back to a browser. Settings > Default models picks the model for AI fix, for transcribing recordings and for live text; the voice menu next to Record overrides the speech models on one device, and the AI fix bar has its own model menu.
+
+**AI fix** (the ✨ button by the input, in live review and in an item's panel) runs the text through a text model to fix speech-to-text mistakes, spelling and punctuation without translating (Telugu stays in Telugu script), optionally steered by an instruction such as "make it a checklist". The result replaces the text with an Undo; nothing is saved until you save.
+
+On first start the server turns `ASR_WORKER_URL` and `OLLAMA_URL` into an indic-speak and an Ollama provider, so an existing setup keeps working; after that, Settings is the place to change them.
+
+> **No sign-in yet.** Anyone who can reach the site can read and add dumps and use your AI providers (keys stay hidden, but calls run on your account). Keep it on your LAN or behind Tailscale, a Cloudflare Access policy or Coolify's basic auth until accounts arrive.
+
 ### HTTPS on your LAN, so phones can record
 
 ```sh

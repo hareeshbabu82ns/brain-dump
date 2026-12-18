@@ -40,6 +40,7 @@ export async function startLive(
   stream: MediaStream,
   language: string,
   h: LiveHandlers,
+  model?: string,
 ): Promise<LiveSession> {
   await ctx.resume();
   await ctx.audioWorklet.addModule("/pcm-worklet.js");
@@ -52,6 +53,7 @@ export async function startLive(
 
   const proto = location.protocol === "https:" ? "wss" : "ws";
   const params = new URLSearchParams({ language: language || "auto", sample_rate: String(outRate) });
+  if (model) params.set("model", model);
   const ws = new WebSocket(`${proto}://${location.host}/api/live?${params}`);
   ws.binaryType = "arraybuffer";
 

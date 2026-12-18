@@ -8,3 +8,4 @@ apple/*.xcodeproj
 apple/build/
 .DS_Store
 deploy/certs/
+*.tsbuildinfo

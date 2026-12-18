@@ -15,16 +15,41 @@ export type Dump = {
   source_url?: string;
   language?: string;
   transcript?: string; // live mode: the text the user checked; the server skips speech to text
-  audio?: Audio;
+  audio?: Audio; // a recording, or any picked file (image, document) for kind image/file
+  model?: string; // speech model reference for a recording; the server's default when left out
+  tags?: string[];
+  remind_at?: string;
+  remind_has_time?: boolean;
+  due_at?: string;
+  due_has_time?: boolean;
+  flag?: string;
+  status?: string;
+  created?: string; // when it was dumped on this device (shown while it waits)
   error?: string; // the server refused it for good; kept so nothing is lost silently
 };
 
 const db = () =>
-  openDB("braindump", 1, {
-    upgrade(d) {
-      d.createObjectStore("outbox", { keyPath: "client_id" });
+  openDB("braindump", 2, {
+    upgrade(d, old) {
+      if (old < 1) d.createObjectStore("outbox", { keyPath: "client_id" });
+      if (old < 2) d.createObjectStore("cache"); // last answers of list calls, for offline reading
     },
   });
+
+/** Keep the last answer for a key (a list view), to show when offline. */
+export async function cachePut(key: string, value: unknown) {
+  try {
+    await (await db()).put("cache", value, key);
+  } catch {}
+}
+
+export async function cacheGet<T>(key: string): Promise<T | undefined> {
+  try {
+    return (await (await db()).get("cache", key)) as T | undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 // crypto.randomUUID only exists in secure contexts (HTTPS or localhost), and the app is also
 // opened over plain HTTP on the LAN. getRandomValues works everywhere.
@@ -54,7 +79,7 @@ export function onOutboxChange(fn: () => void): () => void {
 const changed = () => listeners.forEach((fn) => fn());
 
 export async function queue(d: Omit<Dump, "client_id" | "device_id">) {
-  const entry: Dump = { ...d, client_id: uuid(), device_id: deviceId() };
+  const entry: Dump = { ...d, client_id: uuid(), device_id: deviceId(), created: new Date().toISOString() };
   await (await db()).put("outbox", entry);
   changed();
   void flush();
@@ -76,13 +101,16 @@ function send(entry: Dump): Promise<Response> {
     form.append("space_id", entry.space_id);
     form.append("device_id", entry.device_id);
     form.append("client_id", entry.client_id);
+    form.append("kind", entry.kind === "voice" || entry.kind === "image" ? entry.kind : "file");
     if (entry.title) form.append("title", entry.title);
     if (entry.language) form.append("language", entry.language);
     if (entry.transcript) form.append("transcript", entry.transcript);
+    if (entry.body) form.append("body", entry.body);
+    if (entry.model) form.append("model", entry.model);
     form.append("file", new Blob([entry.audio.data], { type: entry.audio.type }), entry.audio.name);
-    return fetch("/api/items/audio", { method: "POST", body: form });
+    return fetch("/api/items/upload", { method: "POST", body: form });
   }
-  const { audio: _a, error: _e, language: _l, transcript: _t, ...item } = entry;
+  const { audio: _a, error: _e, language: _l, transcript: _t, model: _m, created: _c, ...item } = entry;
   return fetch("/api/items", {
     method: "POST",
     headers: { "content-type": "application/json" },

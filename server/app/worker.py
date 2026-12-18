@@ -1,4 +1,5 @@
-"""Background jobs (Procrastinate on Postgres). transcribe is done; the rest is milestone 4.
+"""Background jobs (Procrastinate on Postgres): transcribe and archive_link (link previews).
+OCR and the full-page archive are milestone 4.
 
 Routing plan:
 - Mac Studio (native, ASR_WORKER_URL / OLLAMA_URL): Indic speech to text, MLX Whisper,
@@ -10,7 +11,11 @@ import logging
 
 import procrastinate
 
-from . import asr_client, crypto, db, storage
+import json
+
+from fastapi import HTTPException
+
+from . import ai, asr_client, crypto, db, linkmeta, storage
 from .config import settings
 
 log = logging.getLogger("worker")
@@ -34,7 +39,7 @@ def transcribe(context, item_id: str) -> None:
     """
     with _conn() as conn:
         item = conn.execute(
-            """SELECT i.id::text AS id, i.kind, i.file_key, i.language, i.deleted_at, i.processing_state,
+            """SELECT i.id::text AS id, i.kind, i.file_key, i.language, i.deleted_at, i.processing_state, i.asr_model,
                       s.id::text AS space_id, s.kind AS space_kind, s.wrapped_key
                  FROM items i JOIN spaces s ON s.id = i.space_id WHERE i.id = %s""",
             (item_id,)).fetchone()
@@ -47,6 +52,7 @@ def transcribe(context, item_id: str) -> None:
             log.info("transcribe: item %s already has its transcript; skipping", item_id)
             return
         _set_state(conn, item_id, "processing")
+        target = _speech_target(conn, item)
 
     key = None
     if item["space_kind"] == "secured":
@@ -56,8 +62,13 @@ def transcribe(context, item_id: str) -> None:
         audio = storage.get_bytes(item["file_key"])
         if key is not None:   # audio in a secured space is stored encrypted (see main.upload_audio)
             audio = crypto.decrypt_bytes(key, audio, item_id, "audio")
-        result = asr_client.transcribe(settings.asr_worker_url, audio, filename=item["file_key"].rsplit("/", 1)[-1],
-                                       language=item["language"], timeout_s=settings.asr_timeout_seconds)
+        filename = item["file_key"].rsplit("/", 1)[-1]
+        if target:
+            provider, model = target
+            result = ai.transcribe(provider, model, audio, filename, item["language"], settings.asr_timeout_seconds)
+        else:
+            result = asr_client.transcribe(settings.asr_worker_url, audio, filename=filename,
+                                           language=item["language"], timeout_s=settings.asr_timeout_seconds)
     except Exception as e:
         retryable = getattr(e, "retryable", True)
         if not retryable or _is_last_attempt(context):
@@ -77,6 +88,19 @@ def transcribe(context, item_id: str) -> None:
                 WHERE id = %s AND processing_state <> 'ready'""",
             (text, result.language, item_id))
     log.info("transcribe: item %s done (%s, %s, %.1f s audio)", item_id, result.model, result.route, result.duration)
+
+
+def _speech_target(conn, item):
+    """The provider and model for this recording: the one picked when it was made, else the
+    default recording model from Settings, else None (ASR_WORKER_URL with model auto)."""
+    try:
+        return ai.resolve(conn, item.get("asr_model"), "record")
+    except HTTPException as e:
+        log.warning("transcribe: item %s: model %s unusable (%s); using the default", item["id"], item.get("asr_model"), e.detail)
+        try:
+            return ai.resolve(conn, None, "record")
+        except HTTPException:
+            return None
 
 
 def _is_last_attempt(context) -> bool:
@@ -102,9 +126,42 @@ def _set_state(conn, item_id: str, state: str) -> None:
                  (state, item_id))
 
 
-@queue.task(name="archive_link", queue="web", retry=3)
-def archive_link(item_id: str) -> None:
-    raise NotImplementedError("milestone 4")
+LINK_RETRY = procrastinate.RetryStrategy(max_attempts=3, wait=30, exponential_wait=2)
+
+
+@queue.task(name="archive_link", queue="web", retry=LINK_RETRY, pass_context=True)
+def archive_link(context, item_id: str) -> None:
+    """Read a link's preview (title, description, image, site) and store it on the item.
+
+    The item's own title is set from the page when the user gave none. Secured spaces are
+    skipped: the preview would sit in the database unencrypted. The full-page archive
+    (Playwright) is still milestone 4."""
+    with _conn() as conn:
+        item = conn.execute(
+            """SELECT i.source_url, i.title, i.deleted_at, s.kind AS space_kind
+                 FROM items i JOIN spaces s ON s.id = i.space_id WHERE i.id = %s""", (item_id,)).fetchone()
+    if item is None or item["deleted_at"] is not None:
+        return
+    if item["space_kind"] == "secured" or not item["source_url"]:
+        with _conn() as conn:
+            _set_state(conn, item_id, "ready")
+        return
+    try:
+        meta = linkmeta.fetch(item["source_url"])
+    except Exception as e:
+        attempts = getattr(getattr(context, "job", None), "attempts", 0) or 0
+        if attempts >= 2 or isinstance(e, ValueError):
+            log.warning("archive_link: item %s: %s", item_id, e)
+            with _conn() as conn:
+                _set_state(conn, item_id, "failed")
+            return
+        raise
+    with _conn() as conn:
+        conn.execute(
+            """UPDATE items SET link_meta = %s, title = coalesce(title, %s), processing_state = 'ready',
+                      updated_at = now() WHERE id = %s""",
+            (json.dumps(meta), meta.get("title"), item_id))
+    log.info("archive_link: item %s: %s", item_id, meta.get("title"))
 
 
 @queue.task(name="ocr", queue="ocr", retry=3)

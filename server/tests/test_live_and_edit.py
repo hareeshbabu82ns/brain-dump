@@ -183,6 +183,12 @@ def fake_indic_speak():
         server.shutdown()
 
 
+@pytest.fixture(autouse=True)
+def no_saved_live_model(monkeypatch):
+    """No database here: live text uses ASR_WORKER_URL, as with no model picked in Settings."""
+    monkeypatch.setattr(main, "_live_target", lambda model: (main.settings.asr_worker_url, "auto"))
+
+
 def test_live_relays_both_ways(monkeypatch, fake_indic_speak):
     url, seen = fake_indic_speak
     monkeypatch.setattr(main.settings, "asr_worker_url", url)

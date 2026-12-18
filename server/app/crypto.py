@@ -49,3 +49,13 @@ def encrypt_bytes(data_key: bytes, data: bytes, item_id: str, purpose: str) -> b
 
 def decrypt_bytes(data_key: bytes, blob: bytes, item_id: str, purpose: str) -> bytes:
     return AESGCM(data_key).decrypt(blob[:12], blob[12:], f"{item_id}:{purpose}".encode())
+
+
+def encrypt_secret(value: str, purpose: str) -> bytes:
+    """Encrypt a small secret (an AI provider's API key) with MASTER_KEY. `purpose` binds it to its row."""
+    nonce = os.urandom(12)
+    return nonce + _master().encrypt(nonce, value.encode(), purpose.encode())
+
+
+def decrypt_secret(blob: bytes, purpose: str) -> str:
+    return _master().decrypt(blob[:12], blob[12:], purpose.encode()).decode()

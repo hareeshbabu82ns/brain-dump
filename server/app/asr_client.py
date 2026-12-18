@@ -37,14 +37,14 @@ class Transcript:
 
 def transcribe(base_url: str, audio: bytes, filename: str = "audio", language: Optional[str] = None,
                timeout_s: float = 3600, poll_s: float = 2.0, client: Optional[httpx.Client] = None,
-               sleep: Callable[[float], None] = time.sleep) -> Transcript:
+               sleep: Callable[[float], None] = time.sleep, model: str = "auto") -> Transcript:
     """Transcribe `audio` and wait for the result (up to `timeout_s`). Raises AsrError."""
     if not base_url:
         raise AsrError("ASR_WORKER_URL is not set", retryable=False)
     own = client is None
     http = client or httpx.Client(base_url=base_url.rstrip("/"), timeout=httpx.Timeout(60.0, connect=10.0))
     try:
-        data = {"model": "auto"}
+        data = {"model": model or "auto"}
         if language:
             data["language"] = language
         job = _json(_call(http, "POST", JOBS_PATH, files={"file": (filename, audio)}, data=data))

@@ -20,9 +20,10 @@ log = logging.getLogger("live")
 
 STREAM_PATH = "/v1/audio/transcriptions/stream"
 _LANGUAGE = re.compile(r"^([a-z]{2,3}|auto)$")
+_MODEL = re.compile(r"^[A-Za-z0-9._:/@+-]{1,120}$")
 
 
-def upstream_url(asr_worker_url: str, language: str | None, sample_rate: int) -> str:
+def upstream_url(asr_worker_url: str, language: str | None, sample_rate: int, model: str = "auto") -> str:
     """ws(s):// URL of indic-speak's live endpoint for ASR_WORKER_URL (http(s)://host:port)."""
     if not asr_worker_url:
         raise ValueError("ASR_WORKER_URL is not set")
@@ -34,7 +35,9 @@ def upstream_url(asr_worker_url: str, language: str | None, sample_rate: int) ->
     scheme = {"http": "ws", "https": "wss", "ws": "ws", "wss": "wss"}.get(parts.scheme)
     if scheme is None:
         raise ValueError("ASR_WORKER_URL must be an http(s) URL")
-    query = urlencode({"model": "auto", "language": language or "auto", "format": "pcm16",
+    if not _MODEL.match(model or "auto"):
+        raise ValueError("model must be a model id")
+    query = urlencode({"model": model or "auto", "language": language or "auto", "format": "pcm16",
                        "sample_rate": sample_rate})
     return urlunsplit((scheme, parts.netloc, parts.path.rstrip("/") + STREAM_PATH, query, ""))
 
