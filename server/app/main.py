@@ -122,6 +122,8 @@ def upload_audio(
     the upload went through returns the same item (200) without storing or queueing again.
     The recording goes to object storage at audio/<item id>.<ext>; in a secured space it is
     encrypted with the space's key first."""
+    if language is not None and not _LANGUAGE.match(language):
+        raise HTTPException(400, "language must be a language code such as en or te")
     data = file.file.read(settings.max_upload_mb * 1024 * 1024 + 1)
     if not data:
         raise HTTPException(400, "the file is empty")
@@ -177,6 +179,7 @@ def _queue_transcribe(item_id: str, file_key: str) -> bool:
         worker.transcribe.configure(connection=conn).defer(item_id=item_id)
         return True
 
+_LANGUAGE = re.compile(r"^[a-z]{2,3}$")
 _SUFFIX = re.compile(r"^\.[a-z0-9]{1,8}$")
 
 

@@ -20,6 +20,15 @@ type Item = {
 // and iOS greys out files it cannot map to an audio type.
 const AUDIO_ACCEPT = "audio/*,.m4a,.mp3,.wav,.ogg,.oga,.opus,.webm,.aac,.flac,.amr,.3gp,.caf";
 
+// Spoken language, passed to speech to text as a hint. "Auto" lets indic-speak detect it, but its
+// detector can take accented English for Telugu; picking a language skips detection.
+// Telugu also covers Telugu mixed with English (English words come out in Telugu script).
+const LANGUAGES = [
+  { code: "", label: "Auto-detect" },
+  { code: "en", label: "English" },
+  { code: "te", label: "తెలుగు Telugu" },
+];
+
 // The microphone needs a secure context (HTTPS or localhost) and MediaRecorder.
 function canRecord(): boolean {
   return (
@@ -44,6 +53,7 @@ function recorderType(): { mimeType: string; ext: string } {
 export default function Home() {
   const [spaces, setSpaces] = useState<Space[]>([]);
   const [space, setSpace] = useState("");
+  const [language, setLanguage] = useState("");
   const [text, setText] = useState("");
   const [recordable, setRecordable] = useState(false);
   const [recording, setRecording] = useState(false);
@@ -54,6 +64,7 @@ export default function Home() {
 
   useEffect(() => {
     setRecordable(canRecord());
+    setLanguage(localStorage.getItem("speech_language") ?? "");
     fetch("/api/spaces")
       .then((r) => r.json())
       .then((s: Space[]) => {
@@ -107,7 +118,7 @@ export default function Home() {
   }
 
   async function queueAudio(data: ArrayBuffer, type: string, name: string, title: string) {
-    await queue({ space_id: space, kind: "voice", title, audio: { data, type, name } });
+    await queue({ space_id: space, kind: "voice", title, language: language || undefined, audio: { data, type, name } });
   }
 
   async function pickFiles(files: FileList | null) {
@@ -175,6 +186,20 @@ export default function Home() {
       />
       <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
         <button onClick={dump}>Dump it</button>
+        <select
+          aria-label="Spoken language"
+          value={language}
+          onChange={(e) => {
+            setLanguage(e.target.value);
+            localStorage.setItem("speech_language", e.target.value);
+          }}
+        >
+          {LANGUAGES.map((l) => (
+            <option key={l.code} value={l.code}>
+              {l.label}
+            </option>
+          ))}
+        </select>
         <button
           onClick={toggleRecording}
           disabled={!recordable || !space}
