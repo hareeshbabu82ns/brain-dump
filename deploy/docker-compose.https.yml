@@ -1,0 +1,8 @@
+# HTTPS for the web app on your LAN, so phones can record (see README).
+# First run deploy/make-local-cert.sh, then:
+#   docker compose --env-file .env -f deploy/docker-compose.yml -f deploy/docker-compose.https.yml up --build
+# Not needed behind Coolify, which serves HTTPS itself.
+services:
+  web:
+    volumes: ["./certs/web:/certs:ro"]
+    ports: ["${WEB_HTTPS_PORT:-3443}:3443"]

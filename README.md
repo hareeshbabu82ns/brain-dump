@@ -18,9 +18,28 @@ The full research and plan live in the Claude Doc "Brain dump app: research and 
 
 ```sh
 cp .env.example .env   # fill in the values
-docker compose -f deploy/docker-compose.yml up --build
+docker compose --env-file .env -f deploy/docker-compose.yml up --build
 # API: http://localhost:8000/docs   Web: http://localhost:3000
 ```
+
+`--env-file .env` is needed because compose looks for `.env` next to the compose file (`deploy/`), not in the folder you run it from, and the database and port settings come from it. The API and the worker create the database tables, including Procrastinate's job tables, when they start.
+
+To try voice capture from a phone or tablet, open `http://<this machine>:3000` on it. **Choose audio file** works over plain HTTP on every device. **Record** needs HTTPS (or `localhost` on the machine itself), because browsers only allow the microphone there; see below. The recording goes into the offline outbox first, uploads to `POST /items/audio`, and its transcript shows under **Recent** once the worker is done.
+
+### HTTPS on your LAN, so phones can record
+
+```sh
+deploy/make-local-cert.sh      # once; again when the machine's address changes
+docker compose --env-file .env -f deploy/docker-compose.yml -f deploy/docker-compose.https.yml up --build
+# https://<name>.local:3443 or https://<LAN IP>:3443 (WEB_HTTPS_PORT); plain HTTP stays on WEB_PORT
+```
+
+The script makes a small certificate authority on this machine (`deploy/certs/ca/`, git-ignored; its key never leaves the machine) and a certificate for its `.local` name, `localhost` and LAN addresses. The authority is name-constrained to `localhost`, `*.local` and private IP ranges, so a device that trusts it can't be fooled by it on any real website. Each phone or tablet has to trust it once:
+
+- **iPhone / iPad:** AirDrop `deploy/certs/ca/ca.crt` to it, or open `https://<LAN IP>:3443/ca.crt` in Safari (accept the warning this one time). Then Settings > General > VPN & Device Management > install the "Brain dump local CA" profile, and Settings > General > About > Certificate Trust Settings > turn on full trust for it.
+- **Android:** download `/ca.crt` the same way, then Settings > Security > Encryption & credentials > Install a certificate > CA certificate (names vary by maker). Chrome trusts it after that. Use the LAN IP: not every Android resolves `.local` names.
+
+Behind Coolify you don't need any of this; it serves HTTPS itself.
 
 ## Build the Apple app (free Apple account)
 

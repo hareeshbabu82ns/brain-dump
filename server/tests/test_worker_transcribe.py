@@ -27,10 +27,15 @@ def setup(monkeypatch, space_kind="normal", attempts=0, result=None, error=None)
     conn = FakeConn({"id": "item-1", "kind": "voice", "file_key": "voice/item-1.m4a", "language": None,
                      "deleted_at": None, "space_id": "space-1", "space_kind": space_kind, "wrapped_key": wrapped})
     monkeypatch.setattr(worker, "_conn", lambda: contextlib.nullcontext(conn))
-    monkeypatch.setattr(worker.storage, "get_bytes", lambda key: b"audio")
+    stored = b"audio"
+    if wrapped:   # secured spaces keep their audio encrypted
+        stored = crypto.encrypt_bytes(crypto.unwrap_space_key("space-1", wrapped), b"audio", "item-1", "audio")
+    monkeypatch.setattr(worker.storage, "get_bytes", lambda key: stored)
     monkeypatch.setattr(worker.settings, "asr_worker_url", "http://asr")
+    conn.sent = []
 
     def fake_transcribe(url, audio, **kw):
+        conn.sent.append(audio)
         if error:
             raise error
         return result or asr_client.Transcript(text="hello", language="en", duration=1.0, model="w", route="detected:en")
@@ -54,6 +59,7 @@ def test_stores_transcript(monkeypatch):
 def test_secured_space_is_encrypted(monkeypatch):
     conn, wrapped, run = setup(monkeypatch, space_kind="secured")
     run()
+    assert conn.sent == [b"audio"]   # decrypted before it goes to indic-speak
     stored = conn.updates[-1][1][0]
     assert stored != "hello"
     assert crypto.decrypt_text(crypto.unwrap_space_key("space-1", wrapped), stored, "item-1") == "hello"

@@ -7,7 +7,7 @@ dependencies = [
   "uvicorn[standard]>=0.32",
   "psycopg[binary,pool]>=3.2",
   "pydantic-settings>=2.6",
-  "procrastinate>=2.15",
+  "procrastinate>=3.12",  # defer(connection=...) queues a job in our own transaction
   "cryptography>=43",
   "boto3>=1.35",
   "python-multipart>=0.0.12",
