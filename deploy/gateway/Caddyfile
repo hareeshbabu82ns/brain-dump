@@ -1,0 +1,23 @@
+# One entry point for production: /api/* goes to the API (with "/api" stripped, as the API's
+# routes have no prefix) and everything else to the web app. WebSockets (/api/live) pass through.
+# TLS is Coolify's job (its Traefik proxy sits in front), so this serves plain HTTP on :80.
+{
+	auto_https off
+	admin off
+	servers {
+		# Keep the X-Forwarded-* headers Coolify's proxy sets (https, the real host and client).
+		trusted_proxies static private_ranges
+	}
+}
+
+:80 {
+	encode gzip zstd
+
+	handle_path /api/* {
+		reverse_proxy api:8000
+	}
+
+	handle {
+		reverse_proxy web:3000
+	}
+}

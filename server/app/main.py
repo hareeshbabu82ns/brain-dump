@@ -21,7 +21,7 @@ async def lifespan(_: FastAPI):
     pool.close()
 
 
-app = FastAPI(title="Brain dump", lifespan=lifespan)
+app = FastAPI(title="Brain dump", lifespan=lifespan, root_path=settings.root_path)
 
 
 @app.get("/health")

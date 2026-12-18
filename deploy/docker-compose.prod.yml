@@ -1,0 +1,98 @@
+# Production, for Coolify: one public entry point, the `gateway` service on port 80.
+#   https://<your-domain>/api/*  -> API (FastAPI; "/api" is stripped)
+#   https://<your-domain>/*      -> web app (Next.js)
+#
+# In Coolify: new resource -> Docker Compose, base directory "/", compose file
+# "/deploy/docker-compose.prod.yml". Set the domain on the `gateway` service only, and fill in the
+# environment variables Coolify lists (they come from the ${...} below). Nothing else is published.
+#
+# Locally: docker compose --env-file .env -f deploy/docker-compose.prod.yml up --build
+# (then the site is on http://localhost:${GATEWAY_PORT:-8080} via the commented `ports` below).
+
+x-server-env: &server-env
+  DATABASE_URL: postgresql://${POSTGRES_USER:-braindump}:${POSTGRES_PASSWORD:?}@db:5432/${POSTGRES_DB:-braindump}
+  MASTER_KEY: ${MASTER_KEY:?}
+  S3_ENDPOINT: http://rustfs:9000
+  S3_BUCKET: ${S3_BUCKET:-braindump}
+  S3_ACCESS_KEY: ${S3_ACCESS_KEY:?}
+  S3_SECRET_KEY: ${S3_SECRET_KEY:?}
+  OLLAMA_URL: ${OLLAMA_URL:-}
+  ASR_WORKER_URL: ${ASR_WORKER_URL:-}
+  ASR_TIMEOUT_SECONDS: ${ASR_TIMEOUT_SECONDS:-3600}
+  MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-200}
+  ROOT_PATH: /api   # the gateway strips /api; this keeps /api/docs pointing at /api/openapi.json
+
+services:
+  gateway:
+    build: ./gateway
+    restart: unless-stopped
+    environment:
+      # Tells Coolify to route the domain you give this service to its port 80.
+      - SERVICE_FQDN_GATEWAY_80
+    expose: ["80"]
+    # ports: ["${GATEWAY_PORT:-8080}:80"]   # uncomment to run outside Coolify
+    depends_on:
+      api: {condition: service_healthy}
+      web: {condition: service_started}
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  db:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-braindump}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      POSTGRES_DB: ${POSTGRES_DB:-braindump}
+    volumes: [db:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  # S3-compatible file store (RustFS; MinIO no longer publishes its image). Internal only.
+  rustfs:
+    image: rustfs/rustfs:1.0.7
+    restart: unless-stopped
+    environment:
+      RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY:?}
+      RUSTFS_SECRET_KEY: ${S3_SECRET_KEY:?}
+    volumes: [files:/data]
+
+  # The API and the worker each create or update the schema when they start.
+  api:
+    build: ../server
+    restart: unless-stopped
+    environment: *server-env
+    depends_on:
+      db: {condition: service_healthy}
+      rustfs: {condition: service_started}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  worker:
+    build: ../server
+    restart: unless-stopped
+    environment: *server-env
+    command: ["sh", "-c", "python -m app.migrate && exec procrastinate --app=app.worker.queue worker"]
+    depends_on:
+      db: {condition: service_healthy}
+      rustfs: {condition: service_started}
+
+  web:
+    build: ../web
+    restart: unless-stopped
+    environment:
+      API_URL: http://api:8000
+    depends_on: [api]
+
+volumes:
+  db:
+  files:

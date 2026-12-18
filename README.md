@@ -45,6 +45,14 @@ The script makes a small certificate authority on this machine (`deploy/certs/ca
 
 Behind Coolify you don't need any of this; it serves HTTPS itself.
 
+## Deploy to Coolify
+
+`deploy/docker-compose.prod.yml` puts everything behind one entry point, a small Caddy `gateway` on port 80: `/api/*` goes to the API (with `/api` stripped, WebSockets included, so Live works) and everything else to the web app. Only the gateway is exposed; the database, file store, API and worker stay internal.
+
+In Coolify: new resource > Docker Compose, base directory `/`, compose file `/deploy/docker-compose.prod.yml`. Give the **gateway** service your domain, and fill in the variables Coolify lists: `POSTGRES_PASSWORD`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` and `MASTER_KEY` are required; `ASR_WORKER_URL` and `OLLAMA_URL` must point at addresses the Coolify host can reach. `DATABASE_URL` is built from the `POSTGRES_*` values, so keep the password to URL-safe characters.
+
+To try it locally, uncomment the gateway's `ports` line and run `docker compose --env-file .env -f deploy/docker-compose.prod.yml up --build` (site on `http://localhost:8080`, API docs at `http://localhost:8080/api/docs`).
+
 ## Build the Apple app (free Apple account)
 
 On the Mac Studio, with Xcode signed in to your Apple ID:
