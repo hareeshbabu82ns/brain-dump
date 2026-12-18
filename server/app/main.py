@@ -5,12 +5,12 @@ from datetime import datetime
 from pathlib import PurePosixPath
 from uuid import UUID
 
-from fastapi import FastAPI, File, Form, HTTPException, Response, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Response, UploadFile, WebSocket
 
-from . import crypto, storage, worker
+from . import crypto, live, storage, worker
 from .config import settings
 from .db import migrate, pool
-from .schemas import ItemIn, SpaceIn
+from .schemas import ItemIn, ItemPatch, SpaceIn
 
 
 @asynccontextmanager
@@ -96,6 +96,60 @@ def pull_changes(since: datetime) -> dict:
     return {"spaces": spaces, "items": items}
 
 
+@app.patch("/items/{item_id}")
+def update_item(item_id: UUID, patch: ItemPatch) -> dict:
+    """Edit an item's text: a voice item's transcript (to fix speech to text mistakes), a
+    note's body, or the title. In a secured space the text is stored encrypted.
+
+    Setting the transcript marks the item ready; if its transcription had not finished, the
+    worker sees that and keeps the user's text (see worker.transcribe)."""
+    fields = patch.model_dump(exclude_unset=True)
+    if not fields:
+        raise HTTPException(400, "nothing to change")
+    with pool.connection() as conn, conn.transaction():
+        item = conn.execute(
+            """SELECT i.id, i.kind, i.deleted_at, s.id AS space_id, s.kind AS space_kind, s.wrapped_key
+                 FROM items i JOIN spaces s ON s.id = i.space_id WHERE i.id = %s FOR UPDATE OF i""",
+            (item_id,)).fetchone()
+        if not item or item["deleted_at"] is not None:
+            raise HTTPException(404, "item not found")
+        if "transcript" in fields and item["kind"] != "voice":
+            raise HTTPException(400, "only voice items have a transcript")
+        sets, params = [], []
+        key = None
+        if item["space_kind"] == "secured" and (fields.get("transcript") is not None or fields.get("body") is not None):
+            key = crypto.unwrap_space_key(str(item["space_id"]), bytes(item["wrapped_key"]))
+        for name in ("title", "body", "transcript"):
+            if name not in fields:
+                continue
+            value = fields[name]
+            if value is not None and key is not None and name != "title":
+                value = crypto.encrypt_text(key, value, str(item_id))
+            sets.append(f"{name} = %s")
+            params.append(value)
+        if "transcript" in fields:
+            sets.append("processing_state = 'ready'")
+        row = conn.execute(
+            f"UPDATE items SET {', '.join(sets)}, updated_at = now() WHERE id = %s "
+            "RETURNING id, processing_state, updated_at",
+            (*params, item_id)).fetchone()
+    return row
+
+
+@app.websocket("/live")
+async def live_transcription(ws: WebSocket, language: str | None = None, sample_rate: int = 16000) -> None:
+    """Live speech to text, relayed to indic-speak (see app/live.py). The web app reaches it
+    at /api/live; web/start.mjs forwards the WebSocket upgrade."""
+    try:
+        url = live.upstream_url(settings.asr_worker_url, language, sample_rate)
+    except ValueError as e:
+        await ws.accept()
+        await ws.send_json({"type": "error", "code": "bad_request", "message": str(e)})
+        await ws.close(code=1008)
+        return
+    await live.relay(ws, url)
+
+
 @app.delete("/items/{item_id}", status_code=204)
 def delete_item(item_id: UUID) -> None:
     with pool.connection() as conn:
@@ -115,8 +169,12 @@ def upload_audio(
     file: UploadFile = File(...),
     title: str | None = Form(None),
     language: str | None = Form(None),   # optional hint for speech to text, e.g. "te"; detected if left out
+    transcript: str | None = Form(None),  # the client's own (live, edited) transcript; skips speech to text
 ) -> dict:
     """Make a voice item from a recording and queue its transcription.
+
+    With `transcript` (live mode: the user watched and corrected the text before saving) the
+    item is stored ready with that text and no transcription is queued.
 
     Safe to resend from a device outbox: device_id + client_id name one item. A resend after
     the upload went through returns the same item (200) without storing or queueing again.
@@ -158,9 +216,30 @@ def upload_audio(
     file_key = f"audio/{item_id}{_audio_suffix(file.filename, file.content_type)}"
     storage.put_bytes(file_key, data, file.content_type or "application/octet-stream")
 
+    if transcript is not None and transcript.strip():
+        text = transcript.strip()
+        if space["kind"] == "secured":
+            text = crypto.encrypt_text(key, text, item_id)
+        if not _store_transcript(item_id, file_key, text):
+            response.status_code = 200
+        return {"id": item["id"], "created": bool(item["created"]), "processing_state": "ready"}
     if not _queue_transcribe(item_id, file_key):
         response.status_code = 200   # a concurrent resend got there first
     return {"id": item["id"], "created": bool(item["created"]), "processing_state": "processing"}
+
+
+def _store_transcript(item_id: str, file_key: str, text: str) -> bool:
+    """Point the item at its audio and store the client's transcript, ready. Returns whether
+    this call stored it (False when a concurrent resend got there first)."""
+    with pool.connection() as conn, conn.transaction():
+        row = conn.execute("SELECT processing_state FROM items WHERE id = %s FOR UPDATE", (item_id,)).fetchone()
+        if row["processing_state"] in _SETTLED:
+            return False
+        conn.execute(
+            """UPDATE items SET file_key = %s, transcript = %s, processing_state = 'ready', updated_at = now()
+                WHERE id = %s""",
+            (file_key, text, item_id))
+        return True
 
 
 def _queue_transcribe(item_id: str, file_key: str) -> bool:

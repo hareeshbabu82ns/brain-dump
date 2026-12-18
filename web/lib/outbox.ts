@@ -14,6 +14,7 @@ export type Dump = {
   body?: string;
   source_url?: string;
   language?: string;
+  transcript?: string; // live mode: the text the user checked; the server skips speech to text
   audio?: Audio;
   error?: string; // the server refused it for good; kept so nothing is lost silently
 };
@@ -77,10 +78,11 @@ function send(entry: Dump): Promise<Response> {
     form.append("client_id", entry.client_id);
     if (entry.title) form.append("title", entry.title);
     if (entry.language) form.append("language", entry.language);
+    if (entry.transcript) form.append("transcript", entry.transcript);
     form.append("file", new Blob([entry.audio.data], { type: entry.audio.type }), entry.audio.name);
     return fetch("/api/items/audio", { method: "POST", body: form });
   }
-  const { audio: _a, error: _e, language: _l, ...item } = entry;
+  const { audio: _a, error: _e, language: _l, transcript: _t, ...item } = entry;
   return fetch("/api/items", {
     method: "POST",
     headers: { "content-type": "application/json" },

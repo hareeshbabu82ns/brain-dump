@@ -26,6 +26,10 @@ docker compose --env-file .env -f deploy/docker-compose.yml up --build
 
 To try voice capture from a phone or tablet, open `http://<this machine>:3000` on it. **Choose audio file** works over plain HTTP on every device. **Record** needs HTTPS (or `localhost` on the machine itself), because browsers only allow the microphone there; see below. The recording goes into the offline outbox first, uploads to `POST /items/audio`, and its transcript shows under **Recent** once the worker is done.
 
+**Live** (next to Record) shows the text while you speak: the words still being heard appear greyed and may change; at each pause they become final text in an editable box. Fix anything, even while still talking, then **Save**: the item is stored with your text (no transcription job) and the recording is kept with it. The page's language picker is sent as a hint (pick English or Telugu: auto-detect can mistake accented English for another language). Live needs the HTTPS address below and the network; offline, use Record. The browser streams 16 kHz PCM over a WebSocket at `/api/live`; `web/start.mjs` forwards it to the API's `/live`, which relays it to indic-speak's `/v1/audio/transcriptions/stream` (`ASR_WORKER_URL`), so indic-speak never has to be reachable from the phone. If live text fails partway, the recording is still saved and transcribed by the worker.
+
+Every voice or text item under **Recent** has an **Edit** button to correct its transcript or text (`PATCH /items/{id}`; in a secured space the text is encrypted, and the box starts empty because the app can't read it yet). A transcript edited before its transcription job ran is kept: the worker skips items that are already ready.
+
 ### HTTPS on your LAN, so phones can record
 
 ```sh

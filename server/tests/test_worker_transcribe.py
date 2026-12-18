@@ -110,3 +110,16 @@ def test_bad_audio_fails_without_retry(monkeypatch):
     conn, _, run = setup(monkeypatch, error=asr_client.AsrError("corrupt", retryable=False))
     run()
     assert states(conn) == ["processing", "failed"]
+
+
+def test_skips_item_the_user_already_transcribed(monkeypatch):
+    conn, _, run = setup(monkeypatch)
+    conn.item["processing_state"] = "ready"     # set through PATCH /items while queued
+    run()
+    assert conn.sent == [] and conn.updates == []
+
+
+def test_never_overwrites_a_ready_item(monkeypatch):
+    conn, _, run = setup(monkeypatch)
+    run()
+    assert all("processing_state <> 'ready'" in sql for sql, _ in conn.updates)
