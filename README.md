@@ -82,6 +82,17 @@ In Coolify: new resource > Docker Compose, base directory `/`, compose file `/de
 
 To try it locally, uncomment the gateway's `ports` line and run `docker compose --env-file .env -f deploy/docker-compose.prod.yml up --build` (site on `http://localhost:8080`, API docs at `http://localhost:8080/api/docs`).
 
+### Deploys from GitHub
+
+`.github/workflows/ci.yml` runs on every push and pull request to `main` and `next`: the server tests, the web type check and build, and a check of the production compose file. When a push to `main` passes, it asks Coolify to redeploy (`POST /api/v1/deploy`). It needs three repository secrets:
+
+```sh
+gh secret set DEPLOYMENT_APP_UUID --body "<the app's UUID in Coolify>"
+gh secret set -f ~/.ssh/.coolify.env   # DEPLOYMENT_HOST (Coolify's host name) and DEPLOYMENT_TOKEN (a Coolify API token with deploy rights)
+```
+
+Run it by hand from the Actions tab (Run workflow) with "debug" ticked to see the full webhook request and answer. If Coolify also auto-deploys on push through its GitHub app, turn that off so each push deploys once, and only after CI passes.
+
 ## Build the Apple app (free Apple account)
 
 On the Mac Studio, with Xcode signed in to your Apple ID:

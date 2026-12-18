@@ -1,0 +1,94 @@
+name: CI
+
+on:
+  push:
+    branches: [main, next]
+  pull_request:
+    branches: [main, next]
+  workflow_dispatch:
+    inputs:
+      debug:
+        description: "Deploy step: print the full webhook request/response"
+        type: boolean
+        default: false
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Coolify builds the images from source (deploy/docker-compose.prod.yml), so CI only checks
+  # that the code is sound before asking Coolify to redeploy.
+  validate:
+    name: Validate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: server/pyproject.toml
+
+      - name: Server tests
+        working-directory: server
+        run: |
+          pip install ".[dev]"
+          python -m pytest -q tests
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Web type check and build
+        working-directory: web
+        run: |
+          npm ci --no-audit --no-fund
+          npx tsc --noEmit -p .
+          npm run build
+
+      - name: Compose file
+        run: |
+          printf 'POSTGRES_PASSWORD=x\nS3_ACCESS_KEY=x\nS3_SECRET_KEY=x\nMASTER_KEY=x\n' > ci.env
+          docker compose --env-file ci.env -f deploy/docker-compose.prod.yml config --quiet
+
+  # Redeploy on Coolify once main validates (never for PRs or other branches).
+  deploy:
+    name: Trigger deployment
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: validate
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Trigger deployment
+        env:
+          DEPLOYMENT_HOST: ${{ secrets.DEPLOYMENT_HOST }}
+          DEPLOYMENT_APP_UUID: ${{ secrets.DEPLOYMENT_APP_UUID }}
+          DEPLOYMENT_TOKEN: ${{ secrets.DEPLOYMENT_TOKEN }}
+          DEBUG: ${{ inputs.debug || 'false' }} # inputs is empty on push, so push runs stay quiet
+        run: |
+          set -euo pipefail
+          url="https://${DEPLOYMENT_HOST}/api/v1/deploy?uuid=${DEPLOYMENT_APP_UUID}&force=false"
+          args=(-L --location-trusted --post301 --post302 --post303
+                --fail --request POST
+                --header "Authorization: Bearer ${DEPLOYMENT_TOKEN}")
+
+          if [ "$DEBUG" = "true" ]; then
+            # manual debug run: full request/response trace, body printed
+            curl -v --show-error "${args[@]}" "$url"
+            echo
+          else
+            # normal run: no output except an error message on failure
+            if ! curl --silent --show-error --output /dev/null "${args[@]}" "$url"; then
+              echo "::error::Deployment trigger failed"
+              exit 1
+            fi
+          fi
+          echo "Deployment triggered"
