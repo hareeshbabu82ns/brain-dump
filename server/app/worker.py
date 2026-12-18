@@ -45,8 +45,14 @@ def transcribe(context, item_id: str) -> None:
             return
         _set_state(conn, item_id, "processing")
 
+    key = None
+    if item["space_kind"] == "secured":
+        key = crypto.unwrap_space_key(item["space_id"], bytes(item["wrapped_key"]))
+
     try:
         audio = storage.get_bytes(item["file_key"])
+        if key is not None:   # audio in a secured space is stored encrypted (see main.upload_audio)
+            audio = crypto.decrypt_bytes(key, audio, item_id, "audio")
         result = asr_client.transcribe(settings.asr_worker_url, audio, filename=item["file_key"].rsplit("/", 1)[-1],
                                        language=item["language"], timeout_s=settings.asr_timeout_seconds)
     except Exception as e:
@@ -60,8 +66,7 @@ def transcribe(context, item_id: str) -> None:
         raise
 
     text = result.text
-    if item["space_kind"] == "secured":
-        key = crypto.unwrap_space_key(item["space_id"], bytes(item["wrapped_key"]))
+    if key is not None:
         text = crypto.encrypt_text(key, text, item_id)
     with _conn() as conn:
         conn.execute(

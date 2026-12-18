@@ -7,33 +7,45 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB}
     volumes: [db:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
 
-  minio:
-    image: minio/minio
-    command: server /data --console-address :9001
+  # S3-compatible file store. MinIO no longer publishes its image, so this is RustFS, a
+  # MinIO-compatible server. The API creates the bucket on first upload.
+  rustfs:
+    image: rustfs/rustfs:1.0.7
     environment:
-      MINIO_ROOT_USER: ${S3_ACCESS_KEY}
-      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY}
+      RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY}
+      RUSTFS_SECRET_KEY: ${S3_SECRET_KEY}
     volumes: [files:/data]
 
+  # The API and the worker each create or update the schema when they start (app tables and
+  # Procrastinate's job tables), so a fresh stack needs no separate setup step.
   api:
     build: ../server
     env_file: ../.env
-    depends_on: [db, minio]
-    ports: ["8000:8000"]
+    depends_on:
+      db: {condition: service_healthy}
+      rustfs: {condition: service_started}
+    ports: ["${API_PORT:-8000}:8000"]
 
   worker:
     build: ../server
     env_file: ../.env
-    command: ["procrastinate", "--app=app.worker.queue", "worker"]
-    depends_on: [db]
+    command: ["sh", "-c", "python -m app.migrate && exec procrastinate --app=app.worker.queue worker"]
+    depends_on:
+      db: {condition: service_healthy}
+      rustfs: {condition: service_started}
 
   web:
     build: ../web
     environment:
       API_URL: http://api:8000
     depends_on: [api]
-    ports: ["3000:3000"]
+    ports: ["${WEB_PORT:-3000}:3000"]
 
 volumes:
   db:

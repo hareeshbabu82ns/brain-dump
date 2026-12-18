@@ -39,3 +39,13 @@ def encrypt_text(data_key: bytes, plaintext: str, item_id: str) -> str:
 def decrypt_text(data_key: bytes, token: str, item_id: str) -> str:
     raw = base64.b64decode(token)
     return AESGCM(data_key).decrypt(raw[:12], raw[12:], item_id.encode()).decode()
+
+
+def encrypt_bytes(data_key: bytes, data: bytes, item_id: str, purpose: str) -> bytes:
+    """Encrypt a file (audio, image) for a secured space. `purpose` keeps one item's files apart."""
+    nonce = os.urandom(12)
+    return nonce + AESGCM(data_key).encrypt(nonce, data, f"{item_id}:{purpose}".encode())
+
+
+def decrypt_bytes(data_key: bytes, blob: bytes, item_id: str, purpose: str) -> bytes:
+    return AESGCM(data_key).decrypt(blob[:12], blob[12:], f"{item_id}:{purpose}".encode())

@@ -2,6 +2,9 @@
 // Each entry keeps its client id, so a resend never makes a duplicate on the server.
 import { openDB } from "idb";
 
+// Audio is kept as an ArrayBuffer, not a Blob: older Safari cannot store Blobs in IndexedDB.
+export type Audio = { data: ArrayBuffer; type: string; name: string };
+
 export type Dump = {
   client_id: string;
   device_id: string;
@@ -10,6 +13,9 @@ export type Dump = {
   title?: string;
   body?: string;
   source_url?: string;
+  language?: string;
+  audio?: Audio;
+  error?: string; // the server refused it for good; kept so nothing is lost silently
 };
 
 const db = () =>
@@ -19,37 +25,104 @@ const db = () =>
     },
   });
 
+// crypto.randomUUID only exists in secure contexts (HTTPS or localhost), and the app is also
+// opened over plain HTTP on the LAN. getRandomValues works everywhere.
+export function uuid(): string {
+  if (typeof crypto.randomUUID === "function" && window.isSecureContext) return crypto.randomUUID();
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const h = Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
 export function deviceId(): string {
   let id = localStorage.getItem("device_id");
   if (!id) {
-    id = `web-${crypto.randomUUID()}`;
+    id = `web-${uuid()}`;
     localStorage.setItem("device_id", id);
   }
   return id;
 }
 
+const listeners = new Set<() => void>();
+export function onOutboxChange(fn: () => void): () => void {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+const changed = () => listeners.forEach((fn) => fn());
+
 export async function queue(d: Omit<Dump, "client_id" | "device_id">) {
-  const entry: Dump = { ...d, client_id: crypto.randomUUID(), device_id: deviceId() };
+  const entry: Dump = { ...d, client_id: uuid(), device_id: deviceId() };
   await (await db()).put("outbox", entry);
+  changed();
   void flush();
   return entry;
 }
 
-export async function flush() {
-  const store = await db();
-  for (const entry of (await store.getAll("outbox")) as Dump[]) {
-    try {
-      const res = await fetch("/api/items", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(entry),
-      });
-      if (!res.ok) return; // keep it for the next try
-      await store.delete("outbox", entry.client_id);
-    } catch {
-      return; // offline
-    }
-  }
+export async function pending(): Promise<Dump[]> {
+  return (await (await db()).getAll("outbox")) as Dump[];
 }
 
-if (typeof window !== "undefined") window.addEventListener("online", () => void flush());
+export async function discard(clientId: string) {
+  await (await db()).delete("outbox", clientId);
+  changed();
+}
+
+function send(entry: Dump): Promise<Response> {
+  if (entry.audio) {
+    const form = new FormData();
+    form.append("space_id", entry.space_id);
+    form.append("device_id", entry.device_id);
+    form.append("client_id", entry.client_id);
+    if (entry.title) form.append("title", entry.title);
+    if (entry.language) form.append("language", entry.language);
+    form.append("file", new Blob([entry.audio.data], { type: entry.audio.type }), entry.audio.name);
+    return fetch("/api/items/audio", { method: "POST", body: form });
+  }
+  const { audio: _a, error: _e, language: _l, ...item } = entry;
+  return fetch("/api/items", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(item),
+  });
+}
+
+let running: Promise<void> | null = null;
+
+/** Send everything waiting. One run at a time; stops at the first network or server error. */
+export function flush(): Promise<void> {
+  running ??= (async () => {
+    try {
+      const store = await db();
+      for (const entry of (await store.getAll("outbox")) as Dump[]) {
+        if (entry.error) continue;
+        let res: Response;
+        try {
+          res = await send(entry);
+        } catch {
+          return; // offline
+        }
+        if (res.ok) {
+          await store.delete("outbox", entry.client_id);
+        } else if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
+          // Sending it again would get the same answer: park it and go on with the rest.
+          const detail = await res.json().then((j) => j.detail, () => res.statusText);
+          await store.put("outbox", { ...entry, error: `${res.status} ${JSON.stringify(detail)}` });
+        } else {
+          return; // server busy or down: keep it for the next try
+        }
+        changed();
+      }
+    } finally {
+      running = null;
+    }
+  })();
+  return running;
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("online", () => void flush());
+  setInterval(() => void flush(), 30_000);
+  void flush();
+}

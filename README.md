@@ -18,9 +18,13 @@ The full research and plan live in the Claude Doc "Brain dump app: research and 
 
 ```sh
 cp .env.example .env   # fill in the values
-docker compose -f deploy/docker-compose.yml up --build
+docker compose --env-file .env -f deploy/docker-compose.yml up --build
 # API: http://localhost:8000/docs   Web: http://localhost:3000
 ```
+
+`--env-file .env` is needed because compose looks for `.env` next to the compose file (`deploy/`), not in the folder you run it from, and the database and port settings come from it. The API and the worker create the database tables, including Procrastinate's job tables, when they start.
+
+To try voice capture from a phone or tablet, open `http://<this machine>:3000` on it. **Choose audio file** works over plain HTTP on every device. **Record** needs a secure context (HTTPS, or `localhost` on the machine itself), because browsers only allow the microphone there. The recording goes into the offline outbox first, uploads to `POST /items/audio`, and its transcript shows under **Recent** once the worker is done.
 
 ## Build the Apple app (free Apple account)
 

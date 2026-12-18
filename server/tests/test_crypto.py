@@ -23,3 +23,14 @@ def test_wrong_item_fails():
     except Exception:
         return
     raise AssertionError("decrypt with the wrong item id should fail")
+
+
+def test_file_roundtrip_is_bound_to_item_and_purpose():
+    import pytest
+    from cryptography.exceptions import InvalidTag
+    key = os.urandom(32)
+    blob = crypto.encrypt_bytes(key, b"\x00audio\xff", "item-1", "audio")
+    assert crypto.decrypt_bytes(key, blob, "item-1", "audio") == b"\x00audio\xff"
+    for item, purpose in (("item-2", "audio"), ("item-1", "image")):
+        with pytest.raises(InvalidTag):
+            crypto.decrypt_bytes(key, blob, item, purpose)
